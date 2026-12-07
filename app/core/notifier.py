@@ -5,6 +5,7 @@ from typing import Optional
 import winsound
 from winotify import Notification
 from app.config import config
+from app.resources import APP_ICON_PNG_256
 
 class Notifier:
     @staticmethod
@@ -29,10 +30,14 @@ class Notifier:
 
         try:
             target_launch = folder_path or (str(Path(file_path).parent) if file_path else config.save_dir)
+            kwargs = {}
+            if APP_ICON_PNG_256.exists():
+                kwargs["icon"] = str(APP_ICON_PNG_256)
             toast = Notification(
                 app_id="ODrop",
                 title=title,
                 msg=message,
+                **kwargs,
             )
             toast.add_actions(label="📁 Klasörü Aç", launch=target_launch)
             toast.show()

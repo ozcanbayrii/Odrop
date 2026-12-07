@@ -16,9 +16,13 @@ const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun2.l.google.com:19302' }
 ];
 
-const CHUNK_SIZE = 64 * 1024; // 64 KB per chunk
-const BUFFER_HIGH_WATERMARK = 2 * 1024 * 1024; // 2 MB
-const BUFFER_LOW_WATERMARK = 512 * 1024; // 512 KB
+const MIN_CHUNK = 16 * 1024;            // en eski tarayıcılar için alt sınır
+const DEFAULT_CHUNK = 64 * 1024;        // karşı tarafın sınırı bilinmiyorsa
+const MAX_CHUNK = 256 * 1024;           // Chrome/Edge/Safari/aiortc'nin kabul ettiği üst sınır
+const READ_BLOCK = 8 * 1024 * 1024;     // dosyayı 8 MB'lık bloklarla oku (iOS'ta çok daha hızlı)
+const BUFFER_HIGH_WATERMARK = 8 * 1024 * 1024; // 8 MB (Chrome 16 MB'ta kanalı kapatır)
+const BUFFER_LOW_WATERMARK = 2 * 1024 * 1024;  // 2 MB
+const PROGRESS_INTERVAL_MS = 120;       // arayüzü saniyede ~8 kez güncelle
 
 class P2PManager {
   constructor(sendSignalFn, options = {}) {
@@ -50,6 +54,7 @@ class P2PManager {
     this.onProgress = null;
     this.onFileReceived = null;
     this.onBatchDone = null;
+    this.onBatchInfo = null;
     this.onError = null;
     this.onRouteInfo = null;
   }
@@ -113,7 +118,14 @@ class P2PManager {
       const local = pair && stats.get(pair.localCandidateId);
       const remote = pair && stats.get(pair.remoteCandidateId);
       const relayed = (local && local.candidateType === 'relay') || (remote && remote.candidateType === 'relay');
-      this.onRouteInfo({ relayed: !!relayed, local: local && local.candidateType, remote: remote && remote.candidateType });
+      const isPrivate = (c) => {
+        if (!c) return false;
+        const ip = c.address || c.ip || '';
+        return c.candidateType === 'host' && (/\.local$/.test(ip) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|fe80:|fd|fc)/i.test(ip) || ip === '');
+      };
+      const lan = !relayed && isPrivate(local) && isPrivate(remote);
+      const route = relayed ? 'relay' : lan ? 'lan' : 'internet';
+      this.onRouteInfo({ route, relayed: !!relayed, local: local && local.candidateType, remote: remote && remote.candidateType });
     } catch (e) {}
   }
 
@@ -172,6 +184,9 @@ class P2PManager {
 
   _emitProgress(direction, name, size, done, startTime) {
     if (!this.onProgress) return;
+    const now = Date.now();
+    if (done > 0 && done < size && now - (this._lastProgressAt || 0) < PROGRESS_INTERVAL_MS) return;
+    this._lastProgressAt = now;
     const progress = size > 0 ? Math.min(100, Math.round((done / size) * 100)) : 100;
     const elapsedSec = (Date.now() - startTime) / 1000;
     const speedMB = elapsedSec > 0 ? (done / (1024 * 1024) / elapsedSec).toFixed(1) : '0';
@@ -200,6 +215,8 @@ class P2PManager {
         }
       } else if (msg.action === 'batch-done') {
         if (this.onBatchDone) this.onBatchDone();
+      } else if (msg.action === 'batch-info') {
+        if (this.onBatchInfo) this.onBatchInfo(Array.isArray(msg.files) ? msg.files : []);
       }
       return;
     }
@@ -272,12 +289,31 @@ class P2PManager {
     this._sendControl({ action: 'batch-done' });
   }
 
+  /** Karşı tarafın kabul ettiği en büyük mesaj boyutuna göre parça boyutu. */
+  getChunkSize() {
+    let max = 0;
+    try {
+      max = (this.peerConnection && this.peerConnection.sctp && this.peerConnection.sctp.maxMessageSize) || 0;
+    } catch (e) {}
+    if (!max || !isFinite(max)) return max === Infinity ? MAX_CHUNK : DEFAULT_CHUNK;
+    return Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, max));
+  }
+
+  /** Alıcıya gönderim kuyruğunu bildirir (alıcı "sıradaki dosyalar" listesini gösterir). */
+  sendBatchInfo(files) {
+    this._sendControl({
+      action: 'batch-info',
+      files: files.map((f) => ({ name: f.name, size: f.size })),
+    });
+  }
+
   // Send a file with Backpressure Control
   async sendFile(file, onFileProgress) {
     if (!this.dataChannel || this.dataChannel.readyState !== 'open') {
       throw new Error('P2P bağlantısı aktif değil.');
     }
     const channel = this.dataChannel;
+    const chunkSize = this.getChunkSize();
 
     const id = Math.random().toString(36).substring(2, 11);
     channel.send(JSON.stringify({
@@ -286,7 +322,7 @@ class P2PManager {
       name: file.name,
       size: file.size,
       type: file.type,
-      totalChunks: Math.ceil(file.size / CHUNK_SIZE)
+      totalChunks: Math.ceil(file.size / chunkSize)
     }));
 
     let ackPromise = null;
@@ -294,8 +330,9 @@ class P2PManager {
       ackPromise = new Promise((resolve, reject) => this._ackWaiters.set(id, { resolve, reject }));
     }
 
-    let offset = 0;
     const startTime = Date.now();
+    let lastReport = 0;
+    let sent = 0;
 
     const waitForBuffer = () => new Promise((resolve, reject) => {
       if (channel.bufferedAmount <= BUFFER_LOW_WATERMARK) return resolve();
@@ -309,27 +346,40 @@ class P2PManager {
       channel.addEventListener('close', onClose);
     });
 
-    // Bir sonraki parçayı gönderirken okumayı önceden başlat (pipeline)
-    let nextRead = file.slice(0, CHUNK_SIZE).arrayBuffer();
-    while (offset < file.size) {
-      if (channel.readyState !== 'open') throw new Error('Bağlantı koptu');
-      if (channel.bufferedAmount >= BUFFER_HIGH_WATERMARK) await waitForBuffer();
+    const report = (force) => {
+      if (!onFileProgress) return;
+      const now = Date.now();
+      if (!force && now - lastReport < PROGRESS_INTERVAL_MS) return;
+      lastReport = now;
+      const progress = file.size > 0 ? Math.min(100, Math.round((sent / file.size) * 100)) : 100;
+      const elapsedSec = (now - startTime) / 1000;
+      const speedMB = elapsedSec > 0 ? (sent / (1024 * 1024) / elapsedSec).toFixed(1) : '0';
+      onFileProgress({ direction: 'send', name: file.name, size: file.size, done: sent, progress, speed: `${speedMB} MB/s` });
+    };
 
-      const buffer = await nextRead;
-      const nextOffset = offset + buffer.byteLength;
-      if (nextOffset < file.size) nextRead = file.slice(nextOffset, nextOffset + CHUNK_SIZE).arrayBuffer();
-      channel.send(buffer);
-      offset = nextOffset;
+    // Dosyayı büyük bloklarla oku, bir sonraki bloğu gönderim sürerken önceden oku (pipeline)
+    const readBlock = (offset) => file.slice(offset, Math.min(offset + READ_BLOCK, file.size)).arrayBuffer();
+    let blockOffset = 0;
+    let nextBlock = file.size > 0 ? readBlock(0) : null;
 
-      if (onFileProgress) {
-        const progress = Math.min(100, Math.round((offset / file.size) * 100));
-        const elapsedSec = (Date.now() - startTime) / 1000;
-        const speedMB = elapsedSec > 0 ? (offset / (1024 * 1024) / elapsedSec).toFixed(1) : '0';
-        onFileProgress({ direction: 'send', name: file.name, size: file.size, done: offset, progress, speed: `${speedMB} MB/s` });
+    while (blockOffset < file.size) {
+      const block = new Uint8Array(await nextBlock);
+      const nextOffset = blockOffset + block.byteLength;
+      nextBlock = nextOffset < file.size ? readBlock(nextOffset) : null;
+
+      for (let pos = 0; pos < block.byteLength; pos += chunkSize) {
+        if (channel.readyState !== 'open') throw new Error('Bağlantı koptu');
+        if (channel.bufferedAmount >= BUFFER_HIGH_WATERMARK) await waitForBuffer();
+        const piece = block.subarray(pos, Math.min(pos + chunkSize, block.byteLength));
+        channel.send(piece);
+        sent += piece.byteLength;
+        report(false);
       }
+      blockOffset = nextOffset;
     }
 
     channel.send(JSON.stringify({ action: 'file-end', id }));
+    report(true);
 
     if (ackPromise) {
       return await ackPromise; // alıcı diske yazmayı bitirince çözülür

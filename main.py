@@ -17,6 +17,56 @@ if sys.stderr is None or not hasattr(sys.stderr, "isatty"):
 
 import tkinter as tk
 from typing import Optional
+
+
+def enable_windows_dpi_awareness():
+    """Yüksek DPI ekranlarda (125%/150% ölçek) bulanık yazıyı önler.
+    Pencere oluşturulmadan ÖNCE çağrılmalı."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    try:
+        # Per-Monitor v2 (Windows 10 1703+)
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+def set_windows_app_id():
+    """Görev çubuğunda Python simgesi yerine ODrop simgesinin görünmesi için."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ODrop.Desktop")
+        except Exception:
+            pass
+
+
+_instance_mutex = None
+
+
+def already_running() -> bool:
+    """Aynı anda ikinci bir ODrop açılmasını engeller (port çakışması olmasın)."""
+    global _instance_mutex
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        _instance_mutex = kernel32.CreateMutexW(None, False, "Local\\ODropDesktopSingleInstance")
+        return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return False
 import uvicorn
 
 from app.config import config
@@ -122,6 +172,12 @@ class ODropApplication:
         if not self.headless:
             self.start_tray()
             self.root = tk.Tk()
+            try:
+                from app.resources import APP_ICON_ICO
+                if APP_ICON_ICO.exists():
+                    self.root.iconbitmap(default=str(APP_ICON_ICO))
+            except Exception:
+                pass
             self.main_window = MainWindow(self.root, on_close_callback=self.on_window_close)
             try:
                 self.root.mainloop()
@@ -136,7 +192,7 @@ class ODropApplication:
                 self.exit_app()
 
 def main():
-    parser = argparse.ArgumentParser(description="ODrop - iPhone to Windows Seamless File Transfer")
+    parser = argparse.ArgumentParser(description="ODrop - iPhone to Windows lossless file transfer")
     parser.add_argument("--port", type=int, default=config.port, help=f"Server port (default: {config.port})")
     parser.add_argument("--save-dir", type=str, default=None, help="Directory to save received files")
     parser.add_argument("--headless", action="store_true", help="Run without Desktop GUI window")
@@ -147,6 +203,17 @@ def main():
         config._settings["port"] = args.port
     if args.save_dir:
         config.save_dir = args.save_dir
+
+    if already_running():
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, "ODrop zaten çalışıyor.\n\nSaatin yanındaki tepsi simgesinden açabilirsin.", "ODrop", 0x40)
+        except Exception:
+            pass
+        return
+
+    enable_windows_dpi_awareness()
+    set_windows_app_id()
 
     app = ODropApplication(headless=args.headless, no_tray=args.no_tray)
     app.run()

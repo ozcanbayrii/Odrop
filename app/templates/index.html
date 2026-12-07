@@ -2,214 +2,135 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="ODrop">
-  <title>ODrop - iPhone'dan PC'ye Kayıpsız Dosya Aktarımı</title>
+  <meta name="theme-color" content="#09090b">
+  <title>ODrop — Bilgisayara Gönder</title>
   <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg">
-  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/css/odrop.css">
+  <link rel="stylesheet" href="/static/css/panel.css">
 </head>
 <body>
-  <div class="container">
-    <!-- Header -->
-    <header>
-      <div class="brand">
-        <img src="/static/icons/favicon.svg" alt="ODrop Logo" class="brand-icon">
-        <div>
-          <h1>ODrop</h1>
-          <p id="device-name">Windows PC</p>
-        </div>
-      </div>
+
+  <header class="header">
+    <div class="header-container">
+      <a href="/" class="brand">
+        <img src="/static/icons/logo.svg" alt="" class="brand-logo" width="30" height="30">
+        <span class="brand-name">ODrop</span>
+        <span class="brand-badge">YEREL</span>
+      </a>
       <div class="header-actions">
-        <div class="status-badge">
-          <div class="status-dot"></div>
-          <span>Bağlantıya Hazır</span>
-        </div>
-        <a href="https://odrop.ozcan.work" target="_blank" class="btn btn-primary" style="background:#2563eb; color:#ffffff; text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:600;" title="Farklı ağdaki birinden kayıpsız dosya al veya gönder">
-          <span>🌐</span> Uzaktan Aktarım
-        </a>
-        <button class="btn btn-secondary" onclick="openFolder()" title="Gelen dosyalar klasörünü aç">
-          📁 Klasörü Aç
-        </button>
+        <a href="https://odrop.ozcan.work" target="_blank" rel="noopener" class="btn-outline hide-mobile" title="Farklı ağdaki biriyle aktarım">🌐 Uzaktan Aktarım</a>
+        <button class="btn-outline hide-mobile" onclick="openFolder()" title="Gelen dosyaların klasörünü bilgisayarda aç">📁 Klasörü Aç</button>
+        <button class="btn-outline btn-icon" id="theme-toggle" title="Karanlık/Aydınlık Tema">🌙</button>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <!-- Main Grid: Connection & Web Dropzone -->
-    <div class="grid-2">
-      <!-- QR & Connection Card -->
-      <div class="card">
-        <div class="card-title">
-          <h2>📲 iPhone ile Bağlan</h2>
-        </div>
-        <div class="qr-box-container">
-          <div class="qr-box">
-            <img id="qr-image" src="" alt="Bağlantı QR Kodu">
-          </div>
-          <p style="font-size:0.88rem; color:var(--text-muted);">
-            iPhone kameranız ile QR kodu taratın veya yerel IP adresiyle bağlanın:
-          </p>
-          <div class="ip-pills" id="ip-pills">
-            <!-- Dynamic IP pills injected by app.js -->
-          </div>
-          <div style="display:flex; gap:10px; width:100%; margin-top:8px;">
-            <a href="/shortcut/download" class="btn btn-primary" style="flex:1;">
-              📲 Kestirmeyi İndir (.shortcut)
-            </a>
-            <button class="btn btn-secondary" onclick="copyToClipboard(systemInfo?.upload_url || window.location.origin + '/api/upload', 'API Adresi Kopyalandı!')" title="API URL Kopyala">
-              📋 URL Kopyala
-            </button>
-          </div>
-        </div>
+  <main class="app-container">
+
+    <div class="status-banner">
+      <div class="status-left">
+        <div class="status-dot connected" id="status-dot"></div>
+        <span id="status-text">Bilgisayar dosya almaya hazır</span>
       </div>
-
-      <!-- Web Upload / Dropzone Card -->
-      <div class="card">
-        <div class="card-title">
-          <h2>⚡ Hızlı Gönderim (Web)</h2>
-          <span class="lossless-tag">💎 %100 Orijinal Kalite</span>
-        </div>
-        
-        <div class="dropzone" id="dropzone">
-          <div class="radar-animation">
-            <div class="radar-wave"></div>
-            <div class="radar-wave"></div>
-            <div class="radar-wave"></div>
-            <div class="radar-center">📡</div>
-          </div>
-          <div class="drop-text">
-            <h3>Dosyaları Buraya Bırakın</h3>
-            <p>veya galeriden fotoğraf/video seçmek için dokunun</p>
-          </div>
-          <input type="file" id="file-input" multiple accept="image/*,video/*,.heic,.heif,.dng,.mov,.mp4,.pdf,.zip,*" style="display:none;">
-          <div class="lossless-tag">
-            🛡️ HEIC • 4K 60fps MOV • ProRAW • PDF Sıkıştırmasız
-          </div>
-        </div>
-
-        <!-- Progress Box -->
-        <div class="upload-progress" id="upload-progress-box">
-          <div style="display:flex; justify-content:space-between; font-size:0.85rem;">
-            <span id="upload-status-text">Gönderiliyor...</span>
-          </div>
-          <div class="progress-bar-bg">
-            <div class="progress-bar-fill" id="progress-fill"></div>
-          </div>
-        </div>
+      <div class="status-right">
+        <div class="pill pill-gray" id="device-pill">💻 ...</div>
+        <div class="pill pill-gray" id="network-pill">Yerel ağ</div>
       </div>
     </div>
 
-    <!-- Instructions / Shortcuts Guide -->
-    <div class="card tabs-container">
-      <div class="tabs-header">
-        <button class="tab-btn active" data-tab="tab-shortcut-create">⚡ Kestirmelerde 30 Saniyede Oluştur (Tavsiye Edilen)</button>
-        <button class="tab-btn" data-tab="tab-shortcut-download">📲 Hazır Dosya ile Yükleme</button>
-      </div>
+    <div class="panel-grid">
+      <!-- Gönder -->
+      <section class="card">
+        <h2 class="card-title">Bilgisayara Gönder</h2>
+        <p class="card-desc">Seçtiğin fotoğraf ve videolar sıkıştırılmadan, sırayla doğrudan <b id="device-name-inline">bilgisayara</b> kaydedilir.</p>
 
-      <!-- Tab 1: Manual Step-by-Step (Bulletproof & Visual) -->
-      <div class="tab-content active" id="tab-shortcut-create">
-        <p style="color:var(--text-muted); font-size:0.9rem; margin-bottom:14px;">
-          iPhone'unuzdaki yerel <b>Kestirmeler (Apple Shortcuts)</b> uygulamasını kullanarak fotoğraf veya videolarınızı seçip Paylaş menüsünden tek dokunuşla kayıpsız gönderebilirsiniz:
-        </p>
-        <div class="guide-steps">
-          <div class="step-card">
-            <div class="step-num">1</div>
-            <h4>Kestirme Oluştur</h4>
-            <p>iPhone'da <b>Kestirmeler</b> uygulamasını açın, sağ üstteki <b>+</b> butonuna dokunun.</p>
-          </div>
+        <div class="active-dropzone" id="dropzone">
+          <div class="radar-circle">📁</div>
+          <h2 class="dropzone-main-text">Fotoğraf, 4K Video veya Dosya Seçin</h2>
+          <p class="dropzone-sub-text">Dokun ya da dosyaları buraya sürükle (Sıfır Kalite Kaybı)</p>
+          <button class="btn-black upload-trigger-btn" type="button" style="pointer-events:none;">📂 Galeriden / Dosyalardan Seç</button>
+          <input type="file" id="file-input" multiple style="display:none;">
+        </div>
 
-          <div class="step-card">
-            <div class="step-num">2</div>
-            <h4>Paylaşma Sayfasında Göster</h4>
-            <p>Ekranın en altındaki <b>(i)</b> simgesine dokunup <b>"Paylaşma Sayfasında Göster"</b> seçeneğini açın (Girdi Türü: Fotoğraflar, Medya, Dosyalar).</p>
-          </div>
-
-          <div class="step-card">
-            <div class="step-num">3</div>
-            <h4>Döngü Ekle</h4>
-            <p>İşlem Ekle'ye dokunun ve <b>"Yinelenen Öğelerin Her Biri İçin"</b> (Repeat with Each) işlemini ekleyin.</p>
-          </div>
-
-          <div class="step-card">
-            <div class="step-num">4</div>
-            <h4>URL İçeriğini Al</h4>
-            <p>Döngünün içine <b>"URL İçeriğini Al"</b> ekleyin:</p>
-            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;">
-              • Metot: <b>POST</b><br>
-              • İstek Gövdesi: <b>Form</b><br>
-              • Alan: <b>file</b> ➔ Tür: <b>Dosya</b> (Yinelenen Öğe)
+        <div class="queue-panel" id="send-queue" hidden>
+          <div class="queue-head">
+            <div>
+              <div class="queue-title">Gönderim Kuyruğu</div>
+              <div class="queue-summary" id="queue-summary"></div>
             </div>
-            <div class="code-snippet">
-              <span id="instruction-url-snippet">http://.../api/upload</span>
-              <button class="copy-mini-btn" onclick="copyToClipboard(document.getElementById('instruction-url-snippet').textContent)">Kopyala</button>
-            </div>
+            <button class="btn-outline btn-sm" onclick="clearFinishedQueue()">Bitenleri Temizle</button>
+          </div>
+          <div class="progress-track"><div class="progress-bar" id="queue-bar"></div></div>
+          <div class="queue-list" id="queue-list"></div>
+        </div>
+
+        <div class="pill-row" style="margin-top:16px;">
+          <span class="pill pill-green">%100 Orijinal Kalite</span>
+          <span class="pill pill-blue">HEIC • 4K MOV • ProRAW</span>
+          <span class="pill pill-gray" id="mode-pill">Wi-Fi üzerinden</span>
+        </div>
+      </section>
+
+      <!-- Bağlan -->
+      <section class="card">
+        <h2 class="card-title">Telefonla Bağlan</h2>
+        <p class="card-desc">Telefon kamerasıyla QR kodu okut; bu sayfa telefonda açılır.</p>
+        <div class="qr-center">
+          <div class="qr-frame"><img id="qr-image" src="/api/qr.png" alt="Bağlantı QR kodu"></div>
+          <div class="ip-pills" id="ip-pills"></div>
+        </div>
+
+        <div class="side-section">
+          <div class="side-title">🌐 Farklı ağdan gönderim (Dış Ağ Tüneli)</div>
+          <div class="side-desc">Telefon mobil verideyse ya da başka bir Wi-Fi'daysa tüneli aç; QR kod internetten erişilebilen geçici bir adrese döner. İşin bitince kapat.</div>
+          <div class="btn-row">
+            <button class="btn-outline" id="tunnel-toggle-btn" onclick="toggleTunnel()">Tüneli Başlat</button>
+          </div>
+          <div id="tunnel-status" class="side-desc" style="margin:8px 0 0;"></div>
+          <div id="tunnel-url" class="tunnel-url" hidden></div>
+        </div>
+
+        <div class="side-section">
+          <div class="side-title">📲 iPhone Kısayolu</div>
+          <div class="side-desc">Fotoğraflar'da Paylaş → ODrop'a Gönder ile tek dokunuşta gönder.</div>
+          <div class="btn-row">
+            <a href="/shortcut/download" class="btn-black">Kısayolu İndir</a>
+            <button class="btn-outline" onclick="copyUploadUrl()">📋 Adresi Kopyala</button>
           </div>
         </div>
-
-        <div style="margin-top:20px; padding:14px; background:rgba(56,189,248,0.08); border-radius:12px; border:1px solid rgba(56,189,248,0.2); font-size:0.88rem; color:#bae6fd;">
-          💡 <b>Nasıl Kullanılır:</b> iPhone Fotoğraflar uygulamasında göndermek istediğiniz video ve fotoğrafları seçin ➔ <b>Paylaş</b> simgesine dokunun ➔ Listeden oluşturduğunuz kestirmeyi seçin. Dosyalar orijinal boyutunda ve sıfır kalite kaybıyla saniyeler içinde bilgisayarınıza gelecektir!
-        </div>
-      </div>
-
-      <!-- Tab 2: Automatic Shortcut File Download -->
-      <div class="tab-content" id="tab-shortcut-download">
-        <p style="color:var(--text-muted); font-size:0.9rem; margin-bottom:14px;">
-          ODrop sunucusu sizin için bilgisayarınızın IP adresini otomatik içeren hazır bir <code>.shortcut</code> dosyası üretti:
-        </p>
-        <div style="display:flex; flex-direction:column; gap:12px;">
-          <a href="/shortcut/download" class="btn btn-primary" style="align-self:flex-start;">
-            📥 ODrop.shortcut İndir
-          </a>
-          <ol style="font-size:0.88rem; color:var(--text-muted); line-height:1.8; margin-left:20px;">
-            <li>iPhone Safari üzerinden yukarıdaki butona basarak dosyayı indirin.</li>
-            <li>İndirilenler klasöründe <b>ODrop.shortcut</b> dosyasına basılı tutun ve <b>Paylaş</b>'a basın.</li>
-            <li>Listeden <b>Kestirmeler</b> uygulamasını seçin ve <b>"Kestirmeyi Ekle"</b> diyerek onaylayın.</li>
-          </ol>
-        </div>
-      </div>
+      </section>
     </div>
 
-    <!-- Remote Access / Tunnel Card -->
-    <div class="card tunnel-card">
-      <div class="tunnel-header">
-        <div>
-          <h2 style="font-size:1.1rem; display:flex; align-items:center; gap:8px;">
-            🌐 Farklı Ağlardan (İnternet / 4G / 5G) Gönderim
-          </h2>
-          <p style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">
-            Aynı Wi-Fi ağında bulunmadığınızda bile (dışarıda mobil veriyle) bilgisayara güvenli SSL tüneliyle dosya gönderebilirsiniz.
-          </p>
-        </div>
-        <button class="btn btn-secondary" id="tunnel-toggle-btn" onclick="toggleTunnel()">
-          Dış Ağ Tünelini Başlat
-        </button>
+    <!-- Gelenler -->
+    <section class="history-card">
+      <div class="history-header">
+        <h3 class="history-title">Bilgisayara Gelen Dosyalar</h3>
+        <span class="pill pill-gray" id="history-count">0 Dosya</span>
       </div>
-      <div style="margin-top:14px; font-size:0.85rem;" id="tunnel-status-text">
-        <span style="color:#94a3b8">⚪ Kapalı (Yalnızca Aynı Wi-Fi Ağı)</span>
+      <div class="file-list" id="file-list">
+        <div class="empty-state">Henüz dosya yok. Gönderdiğin dosyalar burada listelenir.</div>
       </div>
-      <div id="tunnel-url-box" style="display:none; margin-top:10px;" class="code-snippet">
-        <span id="tunnel-public-url"></span>
-        <button class="copy-mini-btn" onclick="copyToClipboard(document.getElementById('tunnel-public-url').textContent)">Kopyala</button>
-      </div>
-    </div>
+    </section>
 
-    <!-- File Activity Section -->
-    <div class="card activity-card">
-      <div class="card-title">
-        <h2>📂 Aktarılan Dosyalar</h2>
-        <button class="btn btn-secondary" style="padding:4px 10px; font-size:0.8rem;" onclick="fetchFiles()">
-          🔄 Yenile
-        </button>
-      </div>
-      <div class="file-list" id="file-list-container">
-        <!-- Rendered by app.js -->
-      </div>
-    </div>
-  </div>
+    <section class="history-card" style="margin-top:20px;">
+      <details class="guide">
+        <summary>Kısayolu elle oluşturmak istersen</summary>
+        <ol>
+          <li>iPhone'da <b>Kestirmeler</b> uygulamasını aç, sağ üstteki <b>+</b>'ya dokun.</li>
+          <li>Alttaki <b>(i)</b> simgesinden <b>Paylaşma Sayfasında Göster</b>'i aç (Fotoğraflar, Medya, Dosyalar).</li>
+          <li><b>Yinelenen Öğelerin Her Biri İçin</b> işlemini ekle.</li>
+          <li>İçine <b>URL İçeriğini Al</b> ekle: Metot <b>POST</b>, İstek Gövdesi <b>Form</b>, alan <b>file</b> → <b>Yinelenen Öğe</b>.<br>Adres: <code id="upload-url-snippet">http://.../api/upload</code></li>
+        </ol>
+      </details>
+    </section>
 
-  <!-- Toast Notification element -->
-  <div class="copy-toast" id="copy-toast"></div>
+  </main>
 
+  <div class="toast-notice" id="toast"></div>
   <script src="/static/js/app.js"></script>
 </body>
 </html>

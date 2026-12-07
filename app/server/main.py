@@ -29,7 +29,9 @@ mdns_advertiser = MDNSAdvertiser(port=config.port, service_name="ODrop")
 async def lifespan(app: FastAPI):
     # Startup
     print(f"[ODrop Server] Starting on port {config.port}...")
-    mdns_advertiser.start()
+    # mDNS kaydı birkaç saniye sürebilir; sunucunun açılışını bekletmesin
+    import threading
+    threading.Thread(target=mdns_advertiser.start, daemon=True, name="ODropMDNS").start()
     if config.remote_tunnel_enabled:
         tunnel.start_tunnel(config.port)
     yield

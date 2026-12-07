@@ -3,8 +3,10 @@ from fastapi import APIRouter, Request, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, FileResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from app.config import config
-from app.core.receiver import receiver
-from app.core.network import get_primary_ip, get_local_ips
+from app.core.receiver import receiver, chunked_uploads
+from app.core.network import get_primary_ip, get_local_ips, generate_qr_code_image
+from urllib.parse import unquote
+import io
 from app.core.tunnel import tunnel
 from app.core.notifier import Notifier
 from app.core.shortcut_gen import generate_shortcut_plist
@@ -120,6 +122,42 @@ async def handle_upload(
         "message": f"{len(saved_items)} dosya başarıyla bilgisayara kaydedildi.",
         "files": saved_items
     }
+
+@router.post("/api/upload/chunk")
+async def handle_chunk_upload(request: Request):
+    """
+    Parçalı yükleme (yerel panel). Başlıklar:
+      X-Upload-Id, X-File-Name (URL-encoded), X-File-Size, X-Offset
+    Gövde: dosyanın [offset, offset+len) aralığı (ham bayt).
+    """
+    h = request.headers
+    try:
+        upload_id = h.get("x-upload-id", "")
+        name = unquote(h.get("x-file-name", "") or "dosya")
+        total = int(h.get("x-file-size", "-1"))
+        offset = int(h.get("x-offset", "-1"))
+        result = await chunked_uploads.write_chunk(upload_id, name, total, offset, request.stream())
+        return result
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"error": f"Kaydedilemedi: {e}"}, status_code=500)
+
+
+@router.get("/api/upload/chunk")
+async def chunk_status(upload_id: str = Query(...)):
+    return {"received": chunked_uploads.status(upload_id)}
+
+
+@router.get("/api/qr.png")
+async def qr_png(data: Optional[str] = Query(None)):
+    """QR kodu yerelde üretir (internet bağlantısı gerekmez, adres dışarı sızmaz)."""
+    target = data or (tunnel.public_url or f"http://{get_primary_ip()}:{config.port}")
+    img = generate_qr_code_image(target)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
 
 @router.post("/api/open-folder")
 async def open_save_folder():

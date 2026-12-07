@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 0, 0),
-    prodvers=(1, 0, 0, 0),
+    filevers=(1, 1, 0, 0),
+    prodvers=(1, 1, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -14,17 +14,17 @@ VSVersionInfo(
     StringFileInfo(
       [
       StringTable(
-        '040904B0',
-        [StringStruct('CompanyName', 'ODrop'),
-        StringStruct('FileDescription', 'ODrop - Lossless AirDrop for Windows'),
-        StringStruct('FileVersion', '1.0.0.0'),
+        '041F04B0',
+        [StringStruct('CompanyName', 'Özcan'),
+        StringStruct('FileDescription', 'ODrop'),
+        StringStruct('FileVersion', '1.1.0.0'),
         StringStruct('InternalName', 'ODrop'),
-        StringStruct('LegalCopyright', 'Copyright (C) 2026 ODrop. All rights reserved.'),
+        StringStruct('LegalCopyright', '© 2026 Özcan. MIT Lisansı.'),
         StringStruct('OriginalFilename', 'ODrop.exe'),
-        StringStruct('ProductName', 'ODrop'),
-        StringStruct('ProductVersion', '1.0.0.0')])
+        StringStruct('ProductName', 'ODrop — Kayıpsız Dosya Aktarımı'),
+        StringStruct('ProductVersion', '1.1.0.0')])
       ]
     ),
-    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+    VarFileInfo([VarStruct('Translation', [1055, 1200])])
   ]
 )
