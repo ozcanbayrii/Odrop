@@ -12,6 +12,8 @@ from app.core.network import get_primary_ip, generate_qr_code_image
 from app.core.receiver import receiver
 from app.core.notifier import Notifier
 from app.core.tunnel import tunnel
+from app.resources import APP_ICON_PNG_64
+from gui.help_window import open_help_window
 
 # ==============================================================================
 # Theme Palettes (Light & Dark)
@@ -97,6 +99,7 @@ LANGUAGES = {
         "status": "● Aktif & Dinleniyor",
         "theme_dark": "🌙 Koyu Tema",
         "theme_light": "☀️ Aydınlık Tema",
+        "help_btn": "ⓘ Nasıl Kullanılır?",
         "lang_btn": "🌐 EN",
         "left_title": "Cihaz Bağlantısı",
         "left_desc": "iPhone kameranızla veya tarayıcınızla okutun",
@@ -123,6 +126,7 @@ LANGUAGES = {
         "status": "● Active & Listening",
         "theme_dark": "🌙 Dark Mode",
         "theme_light": "☀️ Light Mode",
+        "help_btn": "ⓘ How to Use",
         "lang_btn": "🌐 TR",
         "left_title": "Device Connection",
         "left_desc": "Scan with iPhone camera or browser",
@@ -174,10 +178,18 @@ class MainWindow:
         tunnel.on_url_ready(self._on_tunnel_url_ready)
 
     def setup_window(self):
+        # DPI ölçeği (main.py süreci DPI-aware yaptığı için yazılar keskin, boyutları biz ölçekliyoruz)
+        try:
+            self.scale = max(1.0, float(self.root.winfo_fpixels("1i")) / 96.0)
+        except Exception:
+            self.scale = 1.0
         self.root.title(self.l["title"])
-        self.root.geometry("920x600")
-        self.root.minsize(840, 540)
+        self.root.geometry(f"{self.px(960)}x{self.px(620)}")
+        self.root.minsize(self.px(860), self.px(560))
         self.root.configure(bg=self.t["bg_page"])
+
+    def px(self, value: float) -> int:
+        return int(round(value * getattr(self, "scale", 1.0)))
 
     def create_widgets(self):
         # ----------------------------------------------------------------------
@@ -190,10 +202,17 @@ class MainWindow:
         self.brand_container = tk.Frame(self.header_frame, bg=self.t["bg_card"])
         self.brand_container.pack(side=tk.LEFT)
 
+        self.logo_photo = None
+        try:
+            size = self.px(26)
+            logo = Image.open(APP_ICON_PNG_64).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+            self.logo_photo = ImageTk.PhotoImage(logo)
+        except Exception:
+            pass
         self.brand_icon = tk.Label(
             self.brand_container,
-            text="📡",
-            font=("Segoe UI Emoji", 14),
+            image=self.logo_photo,
+            text="" if self.logo_photo else "ODrop",
             bg=self.t["bg_card"],
             fg=self.t["text_main"]
         )
@@ -265,6 +284,21 @@ class MainWindow:
         self.lang_btn._keep_custom_bg = True
         self.lang_btn.pack(side=tk.LEFT, padx=5)
 
+        # Bilgi / Nasıl kullanılır butonu
+        self.help_btn = tk.Button(
+            self.header_actions,
+            text=self.l["help_btn"],
+            font=FONT_SANS,
+            cursor="hand2",
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=4,
+            command=self.show_help
+        )
+        self.help_btn._keep_custom_bg = True
+        self.help_btn.pack(side=tk.LEFT, padx=5)
+
         # Theme Toggle Button
         self.theme_btn = tk.Button(
             self.header_actions,
@@ -292,7 +326,7 @@ class MainWindow:
         self.left_card = tk.Frame(
             self.content_container,
             bg=self.t["bg_card"],
-            width=320,
+            width=self.px(320),
             padx=18,
             pady=18,
             highlightthickness=1,
@@ -476,10 +510,10 @@ class MainWindow:
         self.tree.heading("time", text=self.l["col_time"])
         self.tree.heading("speed", text=self.l["col_speed"])
 
-        self.tree.column("name", width=240, anchor="w")
-        self.tree.column("size", width=80, anchor="center")
-        self.tree.column("time", width=80, anchor="center")
-        self.tree.column("speed", width=90, anchor="center")
+        self.tree.column("name", width=self.px(240), anchor="w")
+        self.tree.column("size", width=self.px(80), anchor="center")
+        self.tree.column("time", width=self.px(80), anchor="center")
+        self.tree.column("speed", width=self.px(90), anchor="center")
 
         scrollbar = ttk.Scrollbar(self.tree_frame, orient=tk.VERTICAL, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
@@ -538,6 +572,13 @@ class MainWindow:
         
         # Lang button style
         self.lang_btn.configure(
+            bg=t["btn_secondary_bg"],
+            fg=t["btn_secondary_fg"],
+            activebackground=t["btn_secondary_hover"],
+            activeforeground=t["btn_secondary_fg"]
+        )
+
+        self.help_btn.configure(
             bg=t["btn_secondary_bg"],
             fg=t["btn_secondary_fg"],
             activebackground=t["btn_secondary_hover"],
@@ -615,7 +656,7 @@ class MainWindow:
             background=t["tree_bg"],
             foreground=t["tree_fg"],
             fieldbackground=t["tree_bg"],
-            rowheight=28,
+            rowheight=self.px(28),
             font=FONT_SANS,
             borderwidth=0
         )
@@ -649,6 +690,7 @@ class MainWindow:
 
         # Buttons in header
         self.lang_btn.configure(text=l["lang_btn"])
+        self.help_btn.configure(text=l["help_btn"])
         theme_txt = l["theme_light"] if self.current_theme == "dark" else l["theme_dark"]
         self.theme_btn.configure(text=theme_txt)
 
@@ -679,6 +721,9 @@ class MainWindow:
         # Hint
         self.hint_label.configure(text=l["hint"])
 
+    def show_help(self):
+        open_help_window(self.root, self.t, self.current_lang, getattr(self, "scale", 1.0))
+
     def toggle_lang(self):
         self.current_lang = "en" if self.current_lang == "tr" else "tr"
         self.apply_language()
@@ -690,7 +735,8 @@ class MainWindow:
     def update_qr(self):
         target_url = tunnel.public_url or f"http://{get_primary_ip()}:{config.port}"
         pil_img = generate_qr_code_image(target_url)
-        pil_img = pil_img.resize((150, 150), Image.Resampling.LANCZOS)
+        size = self.px(150)
+        pil_img = pil_img.resize((size, size), Image.Resampling.NEAREST)
         self.qr_photo = ImageTk.PhotoImage(pil_img)
         self.qr_label.configure(image=self.qr_photo)
 

@@ -68,7 +68,29 @@ const I18N = {
     dropActiveTitle: "Fotoğraf, 4K Video veya Dosya Seçin",
     dropActiveSub: "Galeriden seçmek veya dosya yüklemek için dokunun (Sıfır Kalite Kaybı)",
     btnSelectFiles: "Galeriden / Dosyalardan Seç",
-    toastDisconnected: "Bağlantı sonlandırıldı. Yeni bir oda oluşturuldu."
+    toastDisconnected: "Bağlantı sonlandırıldı. Yeni bir oda oluşturuldu.",
+    connectedBadge: "BAĞLANTI KURULDU",
+    step1Title: "Siteyi iki cihazda aç",
+    step1Desc: "Bilgisayarda ve telefonda odrop.ozcan.work adresine gir.",
+    step2Title: "QR'ı okut ya da kodu gir",
+    step2Desc: "Cihazlar saniyeler içinde birbirine bağlanır.",
+    step3Title: "Dosyaları seç",
+    step3Desc: "Fotoğraf ve videolar sıkıştırılmadan, doğrudan karşıya gider.",
+    pillUnlimited: "Sınırsız Boyut",
+    queueTitle: "Gönderim Kuyruğu",
+    queueClear: "Bitenleri Temizle",
+    qQueued: "Sırada",
+    qSent: "✓ Gönderildi",
+    qError: "✗ Hata",
+    qWaiting: "Bekleniyor",
+    qReceived: "✓ Alındı",
+    queueSummary: (done, total, bytesDone, bytesTotal, speed) => `${done}/${total} dosya · ${bytesDone} / ${bytesTotal}${speed ? ' · ' + speed : ''}`,
+    incomingTitle: (n) => `${n} dosya geliyor`,
+    routeLan: "⚡ Yerel ağ",
+    routeInternet: "🌐 İnternet üzerinden P2P",
+    routeRelay: "🛰️ Röle sunucusu",
+    routeHintRelay: "Cihazlar arasında doğrudan bağlantı kurulamadığı için veriler şifreli olarak röle sunucusu üzerinden geçiyor. Hız; sunucunun ve gönderen tarafın internet yükleme (upload) hızıyla sınırlı. Aynı Wi-Fi ağındaysanız VPN'i kapatıp sayfayı yenilemeyi deneyin.",
+    routeHintInternet: "Bağlantı internet üzerinden doğrudan kuruldu. Hız, gönderen tarafın internet yükleme (upload) hızıyla sınırlıdır. Ev internetlerinde yükleme hızı genellikle indirme hızının 1/10'u kadardır."
   },
   en: {
     pageTitle: "ODrop — Lossless File Transfer",
@@ -135,7 +157,29 @@ const I18N = {
     btnSave: "Save 💾",
     fileUnit: "Files",
     sending: "Sending",
-    receiving: "Receiving"
+    receiving: "Receiving",
+    connectedBadge: "CONNECTED",
+    step1Title: "Open the site on both devices",
+    step1Desc: "Go to odrop.ozcan.work on your computer and your phone.",
+    step2Title: "Scan the QR or enter the code",
+    step2Desc: "The devices connect within seconds.",
+    step3Title: "Pick your files",
+    step3Desc: "Photos and videos go straight across, uncompressed.",
+    pillUnlimited: "Unlimited Size",
+    queueTitle: "Send Queue",
+    queueClear: "Clear Finished",
+    qQueued: "Queued",
+    qSent: "✓ Sent",
+    qError: "✗ Failed",
+    qWaiting: "Waiting",
+    qReceived: "✓ Received",
+    queueSummary: (done, total, bytesDone, bytesTotal, speed) => `${done}/${total} files · ${bytesDone} / ${bytesTotal}${speed ? ' · ' + speed : ''}`,
+    incomingTitle: (n) => `${n} file(s) incoming`,
+    routeLan: "⚡ Local network",
+    routeInternet: "🌐 P2P over the internet",
+    routeRelay: "🛰️ Relay server",
+    routeHintRelay: "A direct connection couldn't be established, so data is passing (still encrypted) through the relay server. Speed is limited by the server and the sender's upload speed. If you're on the same Wi-Fi, turn off any VPN and reload.",
+    routeHintInternet: "Connected directly over the internet. Speed is limited by the sender's upload speed; home connections often upload at about 1/10 of their download speed."
   }
 };
 
@@ -190,6 +234,20 @@ function setLanguage(lang) {
 
   // Update dropzone & connection state text
   updateConnectionUI(isConnected, true);
+  if (typeof showRouteInfo === 'function' && currentRoute) showRouteInfo(currentRoute);
+  if (typeof renderQueue === 'function') renderQueue(true);
+}
+
+function resetSessionUI() {
+  currentRoute = null;
+  const pill = document.getElementById('route-pill');
+  const hint = document.getElementById('route-hint');
+  if (pill) pill.hidden = true;
+  if (hint) hint.hidden = true;
+  incomingQueue = [];
+  renderIncoming();
+  for (const q of sendQueue) if (q.status === 'sending') q.status = 'error';
+  renderQueue(true);
 }
 
 function toggleLanguage() {
@@ -298,16 +356,18 @@ function disconnectRoom() {
     ws.send(JSON.stringify({ type: 'join-room', room: '', device: getDeviceName() }));
   }
   updateConnectionUI(false);
+  resetSessionUI();
   showToast(t('toastDisconnected') || 'Bağlantı sonlandırıldı.');
 }
 
 function toggleQRFrame() {
+  // Masaüstünde QR varsayılan açık, mobilde kapalı; buton varsayılanı tersine çevirir.
   const c = document.getElementById('qr-container');
   if (!c) return;
-  const isHidden = c.style.display === 'none' || !c.style.display;
-  c.style.display = isHidden ? 'block' : 'none';
+  c.classList.toggle('is-toggled');
   const btn = document.getElementById('toggle-qr-btn');
-  if (btn) btn.style.background = isHidden ? 'var(--bg-hover)' : '';
+  const visible = getComputedStyle(c).display !== 'none';
+  if (btn) btn.style.background = visible ? 'var(--bg-hover)' : '';
 }
 
 function joinRoomFromInput() {
@@ -402,7 +462,16 @@ function initSignaling() {
     playChime();
     showToast(`${t('toastReceived')}${fileData.name}`);
     appendReceivedFile(fileData);
+    markIncomingReceived(fileData);
     hideProgressUI();
+  };
+
+  p2p.onBatchInfo = (files) => {
+    setIncomingQueue(files);
+  };
+
+  p2p.onRouteInfo = (info) => {
+    showRouteInfo(info.route);
   };
 
   p2p.onError = (errMsg) => {
@@ -450,6 +519,7 @@ function initSignaling() {
           currentPeerDevice = '';
           showToast(t('toastPeerLeft'));
           updateConnectionUI(false);
+          resetSessionUI();
           break;
         }
 
@@ -484,8 +554,20 @@ function updateRoomUI(room) {
 
   const qrImg = document.getElementById('qr-img');
   if (qrImg) {
-    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(newUrl)}&bgcolor=ffffff&color=09090b`;
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(newUrl);
+      qr.make();
+      qrImg.src = qr.createDataURL(6, 2);
+    } catch (e) {
+      qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(newUrl)}&bgcolor=ffffff&color=09090b`;
+    }
   }
+}
+
+// Cihaz adına göre ikon (telefon/tablet → 📱, diğerleri → 💻)
+function deviceEmoji(name) {
+  return /iphone|ipad|android|telefon|phone|tablet/i.test(String(name || '')) ? '📱' : '💻';
 }
 
 function updateConnectionUI(connected, isLangSwitch = false) {
@@ -510,10 +592,10 @@ function updateConnectionUI(connected, isLangSwitch = false) {
   // Update peer device badges in transfer view
   if (remotePeerTitle) {
     const peerName = currentPeerDevice || t('remoteDevice') || 'Uzak Cihaz';
-    remotePeerTitle.textContent = `📱 ${peerName}`;
+    remotePeerTitle.textContent = `${deviceEmoji(peerName)} ${peerName}`;
   }
   if (localPeerTitle) {
-    localPeerTitle.textContent = `💻 ${getDeviceName()}`;
+    localPeerTitle.textContent = `${deviceEmoji(getDeviceName())} ${getDeviceName()}`;
   }
 
   const dot = document.getElementById('status-dot');
@@ -545,6 +627,7 @@ function updateConnectionUI(connected, isLangSwitch = false) {
 }
 
 function updateProgressUI(info) {
+  if (info.direction === 'send') return; // gönderim ilerlemesi kuyrukta gösteriliyor
   const card = document.getElementById('progress-panel');
   const fill = document.getElementById('progress-bar');
   const text = document.getElementById('progress-text');
@@ -607,21 +690,185 @@ function initDropzone() {
   };
 }
 
-async function sendFilesBatch(files) {
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    try {
-      await p2p.sendFile(file, (info) => {
-        updateProgressUI(info);
-      });
-      showToast(`${t('toastSent')} [${i + 1}/${files.length}]: ${file.name}`);
-    } catch (err) {
-      showToast(`Error: ${file.name}`);
-      console.error(err);
-      break;
-    }
+// ---------------------------------------------------------------------------
+// Gönderim kuyruğu
+// ---------------------------------------------------------------------------
+const sendQueue = [];
+let queueRunning = false;
+let queueSeq = 0;
+let lastQueueRender = 0;
+
+function sendFilesBatch(files) {
+  for (const file of files) {
+    sendQueue.push({ id: ++queueSeq, file, status: 'queued', done: 0, speed: '' });
   }
-  hideProgressUI();
+  renderQueue(true);
+  announceQueue();
+  if (!queueRunning) processQueue();
+}
+
+function announceQueue() {
+  if (!p2p) return;
+  const pending = sendQueue.filter((q) => q.status === 'queued' || q.status === 'sending').map((q) => q.file);
+  if (pending.length) p2p.sendBatchInfo(pending);
+}
+
+async function processQueue() {
+  queueRunning = true;
+  let item;
+  while ((item = sendQueue.find((q) => q.status === 'queued'))) {
+    if (!isConnected) break;
+    item.status = 'sending';
+    renderQueue(true);
+    try {
+      await p2p.sendFile(item.file, (info) => {
+        item.done = info.done;
+        item.speed = info.speed;
+        renderQueue(false);
+      });
+      item.status = 'done';
+      item.done = item.file.size;
+      showToast(`${t('toastSent')}: ${item.file.name}`);
+    } catch (err) {
+      console.error(err);
+      item.status = 'error';
+      renderQueue(true);
+      if (!p2p.dataChannel || p2p.dataChannel.readyState !== 'open') break;
+    }
+    renderQueue(true);
+  }
+  queueRunning = false;
+  if (p2p && !sendQueue.some((q) => q.status === 'queued')) p2p.sendBatchDone();
+  renderQueue(true);
+}
+
+function removeFromQueue(id) {
+  const i = sendQueue.findIndex((q) => q.id === id && q.status === 'queued');
+  if (i >= 0) {
+    sendQueue.splice(i, 1);
+    renderQueue(true);
+    announceQueue();
+  }
+}
+
+function clearFinishedQueue() {
+  for (let i = sendQueue.length - 1; i >= 0; i--) {
+    if (sendQueue[i].status === 'done' || sendQueue[i].status === 'error') sendQueue.splice(i, 1);
+  }
+  renderQueue(true);
+}
+
+function renderQueue(force) {
+  const now = Date.now();
+  if (!force && now - lastQueueRender < 150) return;
+  lastQueueRender = now;
+
+  const panel = document.getElementById('send-queue');
+  const list = document.getElementById('queue-list');
+  if (!panel || !list) return;
+  panel.hidden = sendQueue.length === 0;
+  if (!sendQueue.length) return;
+
+  const total = sendQueue.length;
+  const doneCount = sendQueue.filter((q) => q.status === 'done').length;
+  const bytesTotal = sendQueue.reduce((a, q) => a + q.file.size, 0);
+  const bytesDone = sendQueue.reduce((a, q) => a + (q.status === 'done' ? q.file.size : q.done), 0);
+  const active = sendQueue.find((q) => q.status === 'sending');
+  const summaryFn = t('queueSummary');
+  document.getElementById('queue-summary').textContent =
+    typeof summaryFn === 'function' ? summaryFn(doneCount, total, formatBytes(bytesDone), formatBytes(bytesTotal), active ? active.speed : '') : '';
+  document.getElementById('queue-bar').style.width = `${bytesTotal ? Math.floor((bytesDone / bytesTotal) * 100) : 100}%`;
+
+  // Mevcut satırları yeniden kullan (titreme olmasın)
+  const existing = new Map(Array.from(list.children).map((el) => [Number(el.dataset.id), el]));
+  sendQueue.forEach((q, idx) => {
+    let row = existing.get(q.id);
+    if (!row) {
+      row = document.createElement('div');
+      row.dataset.id = q.id;
+      row.innerHTML = `<span class="q-icon"></span><div class="q-main"><div class="q-name"></div><div class="q-meta"></div><div class="q-mini"><div></div></div></div><span class="q-state"></span>`;
+      row.querySelector('.q-icon').textContent = getFileIcon(q.file.name);
+      row.querySelector('.q-name').textContent = q.file.name;
+      row.querySelector('.q-name').title = q.file.name;
+    }
+    existing.delete(q.id);
+    row.className = `q-item ${q.status}`;
+    const pct = q.file.size ? Math.floor(((q.status === 'done' ? q.file.size : q.done) / q.file.size) * 100) : 100;
+    row.querySelector('.q-meta').textContent = q.status === 'sending' ? `${formatBytes(q.done)} / ${formatBytes(q.file.size)} · ${q.speed}` : formatBytes(q.file.size);
+    row.querySelector('.q-mini > div').style.width = `${q.status === 'queued' ? 0 : pct}%`;
+    const state = row.querySelector('.q-state');
+    if (q.status === 'queued') {
+      state.innerHTML = '';
+      const label = document.createElement('span');
+      label.textContent = t('qQueued');
+      const rm = document.createElement('button');
+      rm.className = 'q-rm';
+      rm.textContent = '✕';
+      rm.title = 'Kuyruktan çıkar';
+      rm.onclick = () => removeFromQueue(q.id);
+      state.append(label, ' ', rm);
+    } else {
+      state.textContent = q.status === 'sending' ? `%${pct}` : q.status === 'done' ? t('qSent') : t('qError');
+    }
+    if (list.children[idx] !== row) list.insertBefore(row, list.children[idx] || null);
+  });
+  for (const el of existing.values()) el.remove();
+}
+
+// ---------------------------------------------------------------------------
+// Gelen kuyruk (karşı tarafın gönderim listesi)
+// ---------------------------------------------------------------------------
+let incomingQueue = [];
+
+function setIncomingQueue(files) {
+  // Daha önce alınmış olanları koru, yeni listeyi ekle
+  const received = incomingQueue.filter((f) => f.received);
+  incomingQueue = received.concat(files.map((f) => ({ name: f.name, size: f.size, received: false })));
+  renderIncoming();
+}
+
+function markIncomingReceived(file) {
+  const it = incomingQueue.find((f) => !f.received && f.name === file.name && f.size === file.size);
+  if (it) it.received = true;
+  renderIncoming();
+}
+
+function renderIncoming() {
+  const list = document.getElementById('incoming-list');
+  if (!list) return;
+  const pending = incomingQueue.filter((f) => !f.received);
+  list.innerHTML = '';
+  if (pending.length <= 1) return;
+  pending.slice(1).forEach((f) => {
+    const row = document.createElement('div');
+    row.className = 'q-item';
+    row.innerHTML = `<span class="q-icon"></span><div class="q-main"><div class="q-name"></div><div class="q-meta"></div></div><span class="q-state"></span>`;
+    row.querySelector('.q-icon').textContent = getFileIcon(f.name);
+    row.querySelector('.q-name').textContent = f.name;
+    row.querySelector('.q-meta').textContent = formatBytes(f.size);
+    row.querySelector('.q-state').textContent = t('qWaiting');
+    list.appendChild(row);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Bağlantı yolu göstergesi
+// ---------------------------------------------------------------------------
+let currentRoute = null;
+
+function showRouteInfo(route) {
+  currentRoute = route || currentRoute;
+  const pill = document.getElementById('route-pill');
+  const hint = document.getElementById('route-hint');
+  if (!pill || !currentRoute) return;
+  pill.hidden = false;
+  pill.className = `route-pill ${currentRoute}`;
+  pill.textContent = currentRoute === 'lan' ? t('routeLan') : currentRoute === 'relay' ? t('routeRelay') : t('routeInternet');
+  if (hint) {
+    const msg = currentRoute === 'relay' ? t('routeHintRelay') : currentRoute === 'internet' ? t('routeHintInternet') : '';
+    hint.hidden = !msg;
+    hint.textContent = msg;
+  }
 }
 
 function appendReceivedFile(file) {

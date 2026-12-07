@@ -8,18 +8,18 @@ from app.core.notifier import Notifier
 from app.core.remote_inbox import remote_inbox, copy_to_clipboard
 
 def create_tray_icon_image() -> Image.Image:
-    """Draws a clean 64x64 ODrop badge icon for the system tray."""
+    """Tepsi simgesi: ODrop logosu (bulunamazsa sade bir yedek çizim)."""
+    try:
+        from app.resources import APP_ICON_PNG_64
+        if APP_ICON_PNG_64.exists():
+            return Image.open(APP_ICON_PNG_64).convert("RGBA")
+    except Exception:
+        pass
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-
-    # Outer dark circle matching modern black
-    draw.ellipse((2, 2, 62, 62), fill="#09090b")
-    # Radar rings
-    draw.ellipse((12, 12, 52, 52), outline="#3f3f46", width=2)
-    draw.ellipse((22, 22, 42, 42), outline="#71717a", width=2)
-    # Center green beacon (active status)
-    draw.ellipse((28, 28, 36, 36), fill="#10b981")
-
+    draw.rounded_rectangle((2, 2, 62, 62), radius=15, fill="#0b0c12")
+    draw.arc((14, 14, 50, 50), start=-60, end=240, fill="#2563eb", width=5)
+    draw.ellipse((28, 12, 36, 24), fill="#38bdf8")
     return img
 
 class SystemTrayApp:
@@ -48,7 +48,7 @@ class SystemTrayApp:
             item("Çıkış", self._action_exit),
         )
 
-        self.icon = pystray.Icon("ODrop", icon_img, "ODrop - iPhone Dosya Aktarımı", menu)
+        self.icon = pystray.Icon("ODrop", icon_img, "ODrop — Kayıpsız Dosya Aktarımı", menu)
         # Run in thread or non-blocking
         self.icon.run()
 

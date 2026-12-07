@@ -179,8 +179,8 @@ class FileReceiver:
                 key=lambda p: p.stat().st_mtime,
                 reverse=True
             )
-            for p in entries[:50]:
-                if p.is_file():
+            for p in entries[:60]:
+                if p.is_file() and not p.name.startswith(".") and not p.name.endswith(".odrop-part"):
                     stat = p.stat()
                     ext = p.suffix.lower()
                     files.append({
@@ -200,3 +200,90 @@ class FileReceiver:
         return files
 
 receiver = FileReceiver()
+
+
+# ---------------------------------------------------------------------------
+# Parçalı (chunked) yükleme
+# ---------------------------------------------------------------------------
+# Büyük dosyalar yerel panelden parça parça gönderilir. Bu sayede:
+#  * Cloudflare tünelinin 100 MB tek istek sınırına takılmaz,
+#  * bağlantı koparsa yükleme kaldığı parçadan devam edebilir,
+#  * bellek kullanımı sabit kalır (her parça doğrudan diske yazılır).
+UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+PART_SUFFIX = ".odrop-part"
+
+
+class ChunkedUploads:
+    def __init__(self):
+        self.uploads: Dict[str, Dict[str, Any]] = {}
+
+    def _state(self, upload_id: str, name: str, total: int) -> Dict[str, Any]:
+        st = self.uploads.get(upload_id)
+        if st and (st["total"] != total or st["raw_name"] != name):
+            self.discard(upload_id)
+            st = None
+        if not st:
+            save_dir = config.save_dir_path
+            save_dir.mkdir(parents=True, exist_ok=True)
+            part = save_dir / f".{upload_id}{PART_SUFFIX}"
+            st = {
+                "raw_name": name,
+                "total": total,
+                "part": part,
+                "received": part.stat().st_size if part.exists() else 0,
+                "started": time.time(),
+            }
+            self.uploads[upload_id] = st
+        return st
+
+    def status(self, upload_id: str) -> int:
+        st = self.uploads.get(upload_id)
+        return st["received"] if st else 0
+
+    async def write_chunk(self, upload_id: str, name: str, total: int, offset: int, stream) -> Dict[str, Any]:
+        if not UPLOAD_ID_RE.match(upload_id or ""):
+            raise ValueError("Geçersiz upload id")
+        if total < 0 or offset < 0 or offset > total:
+            raise ValueError("Geçersiz boyut/konum")
+        st = self._state(upload_id, name, total)
+
+        # Tekrar gönderilen (yeniden denenen) parça: kaldığı yere geri sar
+        if offset < st["received"]:
+            with open(st["part"], "r+b" if st["part"].exists() else "wb") as fh:
+                fh.truncate(offset)
+            st["received"] = offset
+        elif offset > st["received"]:
+            # Arada eksik parça var: istemci doğru konumdan devam etsin
+            return {"done": False, "received": st["received"], "resync": True}
+
+        with open(st["part"], "ab", buffering=1024 * 1024) as fh:
+            async for chunk in stream:
+                if not chunk:
+                    continue
+                if st["received"] + len(chunk) > total:
+                    raise ValueError("Dosya beklenenden büyük")
+                fh.write(chunk)
+                st["received"] += len(chunk)
+
+        if st["received"] < total:
+            return {"done": False, "received": st["received"]}
+
+        # Tamamlandı: benzersiz isimle yerine koy ve listeye ekle
+        clean = sanitize_filename(name or "dosya")
+        target = get_unique_filepath(st["part"].parent, clean)
+        os.replace(st["part"], target)
+        elapsed = time.time() - st["started"]
+        self.uploads.pop(upload_id, None)
+        info = receiver.register_saved_file(target, name or clean, total, elapsed)
+        return {"done": True, "received": total, "file": info}
+
+    def discard(self, upload_id: str):
+        st = self.uploads.pop(upload_id, None)
+        if st:
+            try:
+                st["part"].unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+chunked_uploads = ChunkedUploads()

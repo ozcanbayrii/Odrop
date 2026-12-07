@@ -9,10 +9,24 @@ def get_app_dir() -> Path:
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
 
+def get_config_dir() -> Path:
+    """Ayarlar: paketli sürümde %APPDATA%\\ODrop (kurulum klasörü yazılamaz olabilir
+    ve kaldırma/güncelleme sırasında ayarlar korunur), geliştirmede proje klasörü."""
+    if getattr(sys, "frozen", False):
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        d = base / "ODrop"
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            return get_app_dir()
+        return d
+    return get_app_dir()
+
 DEFAULT_PORT = 5252
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_SAVE_DIR = Path.home() / "Downloads" / "ODrop"
-CONFIG_FILE = get_app_dir() / "odrop_settings.json"
+CONFIG_FILE = get_config_dir() / "odrop_settings.json"
+LEGACY_CONFIG_FILE = get_app_dir() / "odrop_settings.json"  # eski taşınabilir sürüm
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "host": DEFAULT_HOST,
@@ -36,6 +50,12 @@ class Config:
         self.load()
 
     def load(self):
+        # Eski taşınabilir sürümden (exe yanındaki ayar dosyası) bir kerelik taşıma
+        if not CONFIG_FILE.exists() and LEGACY_CONFIG_FILE.exists() and LEGACY_CONFIG_FILE != CONFIG_FILE:
+            try:
+                CONFIG_FILE.write_bytes(LEGACY_CONFIG_FILE.read_bytes())
+            except Exception as e:
+                print(f"[Config] Eski ayarlar taşınamadı: {e}")
         if CONFIG_FILE.exists():
             try:
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
