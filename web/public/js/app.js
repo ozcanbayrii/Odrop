@@ -86,6 +86,9 @@ const I18N = {
     qReceived: "✓ Alındı",
     queueSummary: (done, total, bytesDone, bytesTotal, speed) => `${done}/${total} dosya · ${bytesDone} / ${bytesTotal}${speed ? ' · ' + speed : ''}`,
     incomingTitle: (n) => `${n} dosya geliyor`,
+    reconnecting: "🔄 Bağlantı koptu, yeniden bağlanılıyor… Aktarım kaldığı yerden devam edecek, sayfayı kapatma.",
+    resumedToast: "🔁 Bağlantı geri geldi, aktarım kaldığı yerden sürüyor",
+    qResuming: "Devam edecek",
     routeLan: "⚡ Yerel ağ",
     routeInternet: "🌐 İnternet üzerinden P2P",
     routeRelay: "🛰️ Röle sunucusu",
@@ -175,6 +178,9 @@ const I18N = {
     qReceived: "✓ Received",
     queueSummary: (done, total, bytesDone, bytesTotal, speed) => `${done}/${total} files · ${bytesDone} / ${bytesTotal}${speed ? ' · ' + speed : ''}`,
     incomingTitle: (n) => `${n} file(s) incoming`,
+    reconnecting: "🔄 Connection lost, reconnecting… The transfer will continue where it left off. Keep this page open.",
+    resumedToast: "🔁 Reconnected, the transfer continues where it left off",
+    qResuming: "Will resume",
     routeLan: "⚡ Local network",
     routeInternet: "🌐 P2P over the internet",
     routeRelay: "🛰️ Relay server",
@@ -188,6 +194,23 @@ let p2p = null;
 let ws = null;
 let currentRoom = null;
 let isConnected = false;
+let everConnected = false;       // bu eşleşmede P2P en az bir kez kuruldu mu
+let recoverTimer = null;
+let wsRetryDelay = 1000;
+
+// Sinyal bağlantısı koparsa aynı cihaz olarak geri dönmek için (sekmeye özel)
+const RESUME_ID = (() => {
+  try {
+    let id = sessionStorage.getItem('odrop-resume-id');
+    if (!id) {
+      id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+      sessionStorage.setItem('odrop-resume-id', id);
+    }
+    return id;
+  } catch (e) {
+    return Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+})();
 let receivedFilesCount = 0;
 
 function t(key) {
@@ -246,7 +269,7 @@ function resetSessionUI() {
   if (hint) hint.hidden = true;
   incomingQueue = [];
   renderIncoming();
-  for (const q of sendQueue) if (q.status === 'sending') q.status = 'error';
+  for (const q of sendQueue) if (q.status === 'sending') { q.status = 'queued'; q.interrupted = true; }
   renderQueue(true);
 }
 
@@ -350,7 +373,10 @@ function triggerFileInput() {
 }
 
 function disconnectRoom() {
-  if (p2p) p2p.cleanup();
+  everConnected = false;
+  clearTimeout(recoverTimer);
+  showReconnectHint(false);
+  if (p2p) { p2p.cleanup(); p2p.clearPartials(); }
   currentPeerDevice = '';
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'join-room', room: '', device: getDeviceName() }));
@@ -444,48 +470,58 @@ function initSignaling() {
 
   ws = new WebSocket(wsUrl);
 
-  p2p = new P2PManager((signalData) => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'signal', data: signalData }));
-    }
-  });
+  // P2P yöneticisi sayfa boyunca TEK kez oluşturulur: sinyal bağlantısı yenilense bile
+  // çalışan aktarım ve yarım kalan dosyalar korunur.
+  if (!p2p) {
+    p2p = new P2PManager((signalData) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'signal', data: signalData }));
+      }
+    }, { requireAck: true });
 
-  p2p.onConnectionStateChange = (state) => {
-    updateConnectionUI(state === 'connected');
-  };
+    p2p.onConnectionStateChange = (state) => handleP2PState(state);
 
-  p2p.onProgress = (info) => {
-    updateProgressUI(info);
-  };
+    p2p.onProgress = (info) => {
+      updateProgressUI(info);
+      if (info.direction === 'receive') keepScreenAwake(true);
+    };
 
-  p2p.onFileReceived = (fileData) => {
-    playChime();
-    showToast(`${t('toastReceived')}${fileData.name}`);
-    appendReceivedFile(fileData);
-    markIncomingReceived(fileData);
-    hideProgressUI();
-  };
+    p2p.onFileReceived = (fileData) => {
+      playChime();
+      showToast(`${t('toastReceived')}${fileData.name}`);
+      appendReceivedFile(fileData);
+      markIncomingReceived(fileData);
+      hideProgressUI();
+    };
 
-  p2p.onBatchInfo = (files) => {
-    setIncomingQueue(files);
-  };
+    p2p.onBatchInfo = (files) => {
+      setIncomingQueue(files);
+    };
 
-  p2p.onRouteInfo = (info) => {
-    showRouteInfo(info.route);
-  };
+    p2p.onBatchDone = () => {
+      if (!queueRunning) keepScreenAwake(false);
+    };
 
-  p2p.onError = (errMsg) => {
-    showToast(`⚠️ ${errMsg}`);
-  };
+    p2p.onRouteInfo = (info) => {
+      showRouteInfo(info.route);
+    };
+
+    p2p.onError = (errMsg) => {
+      console.warn(errMsg);
+    };
+  }
 
   ws.onopen = () => {
+    wsRetryDelay = 1000;
     const urlParams = new URLSearchParams(window.location.search);
     const roomParam = urlParams.get('room');
 
     ws.send(JSON.stringify({
       type: 'join-room',
-      room: roomParam || '',
-      device: getDeviceName()
+      room: currentRoom || roomParam || '',
+      device: getDeviceName(),
+      resumeId: RESUME_ID,
+      p2pAlive: !!(p2p && p2p.isOpen()),
     }));
   };
 
@@ -497,12 +533,13 @@ function initSignaling() {
         case 'room-joined': {
           currentRoom = data.room;
           updateRoomUI(currentRoom);
+          if (data.resumed && data.peerPresent && data.peerDevice) currentPeerDevice = data.peerDevice;
           break;
         }
 
         case 'peer-joined': {
           currentPeerDevice = data.peerDevice || 'Uzak Cihaz';
-          showToast(`⚡ ${currentPeerDevice} ${t('toastPeerJoined')}`);
+          if (!everConnected) showToast(`⚡ ${currentPeerDevice} ${t('toastPeerJoined')}`);
           const statusText = document.getElementById('status-text');
           if (statusText) statusText.textContent = `${currentPeerDevice} ${t('statusConnected')}`;
           p2p.setIceServers(data.iceServers);
@@ -516,7 +553,12 @@ function initSignaling() {
         }
 
         case 'peer-left': {
+          // Karşı tarafın sinyal bağlantısı uzun süre gelmedi. P2P hâlâ açıksa aktarım sürsün.
+          if (p2p && p2p.isOpen()) break;
           currentPeerDevice = '';
+          everConnected = false;
+          clearTimeout(recoverTimer);
+          showReconnectHint(false);
           showToast(t('toastPeerLeft'));
           updateConnectionUI(false);
           resetSessionUI();
@@ -534,9 +576,84 @@ function initSignaling() {
   };
 
   ws.onclose = () => {
-    setTimeout(initSignaling, 3000);
+    // Mobil ağda kısa kopmalar normal: hızlıca yeniden bağlan (P2P'ye dokunmadan)
+    setTimeout(initSignaling, wsRetryDelay);
+    wsRetryDelay = Math.min(wsRetryDelay * 2, 10000);
   };
 }
+
+/** P2P bağlantı durumu: kısa kopmalarda ekranı değiştirme, yeniden bağlanmayı dene. */
+function handleP2PState(state) {
+  if (state === 'connected') {
+    clearTimeout(recoverTimer);
+    const wasRecovering = everConnected && !isConnected;
+    everConnected = true;
+    showReconnectHint(false);
+    if (!isConnected) updateConnectionUI(true, wasRecovering);
+    if (wasRecovering) showToast(t('resumedToast'));
+    if (sendQueue.some((q) => q.status === 'queued') && !queueRunning) processQueue();
+    return;
+  }
+
+  if (state === 'connecting' || state === 'new') return;
+
+  if (!everConnected) {
+    if (state === 'failed') updateConnectionUI(false);
+    return;
+  }
+
+  // Daha önce bağlıydık: aktarım ekranında kal, "yeniden bağlanıyor" göster
+  if (isConnected && !(p2p && p2p.isOpen())) {
+    isConnected = false;
+    showReconnectHint(true);
+  } else if (state === 'disconnected' || state === 'failed') {
+    showReconnectHint(true);
+  }
+  scheduleRecovery();
+}
+
+/** ICE restart yetmezse, başlatan taraf bağlantıyı sıfırdan kurar (yarım dosyalar korunur). */
+function scheduleRecovery() {
+  clearTimeout(recoverTimer);
+  recoverTimer = setTimeout(() => {
+    if (p2p && p2p.isOpen()) return;
+    if (p2p && p2p.isInitiator && ws && ws.readyState === WebSocket.OPEN && currentPeerDevice) {
+      p2p.init(true);
+    }
+    scheduleRecovery();
+  }, 8000);
+}
+
+function showReconnectHint(show) {
+  const el = document.getElementById('reconnect-hint');
+  if (!el) return;
+  el.hidden = !show;
+  if (show) el.textContent = t('reconnecting');
+}
+
+// Uzun aktarımlarda ekran kendiliğinden kapanmasın (iPhone'da kilitlenince bağlantı kopar)
+let wakeLock = null;
+let wakeWanted = false;
+async function keepScreenAwake(on) {
+  wakeWanted = on;
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      const w = wakeLock;
+      wakeLock = null;
+      await w.release();
+    }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (wakeWanted) keepScreenAwake(true);
+    // Sekmeye geri dönüldü: sinyal koptuysa hemen yeniden bağlan
+    if (ws && ws.readyState > 1) { wsRetryDelay = 0; }
+  }
+});
 
 function updateRoomUI(room) {
   const formatted = formatRoomCode(room);
@@ -704,7 +821,7 @@ function sendFilesBatch(files) {
   }
   renderQueue(true);
   announceQueue();
-  if (!queueRunning) processQueue();
+  if (!queueRunning && p2p && p2p.isOpen()) processQueue();
 }
 
 function announceQueue() {
@@ -714,10 +831,13 @@ function announceQueue() {
 }
 
 async function processQueue() {
+  if (queueRunning) return;
   queueRunning = true;
+  keepScreenAwake(true);
   let item;
   while ((item = sendQueue.find((q) => q.status === 'queued'))) {
-    if (!isConnected) break;
+    if (!p2p || !p2p.isOpen()) break;
+    const resume = !!item.interrupted;
     item.status = 'sending';
     renderQueue(true);
     try {
@@ -725,20 +845,33 @@ async function processQueue() {
         item.done = info.done;
         item.speed = info.speed;
         renderQueue(false);
+      }, { resume }).then((r) => {
+        if (r && r.resumedFrom > 0) console.log(`[Queue] ${item.file.name}: ${r.resumedFrom} bayttan devam edildi${r.alreadyDone ? ' (zaten tamamdı)' : ''}`);
+        return r;
       });
       item.status = 'done';
+      item.interrupted = false;
       item.done = item.file.size;
       showToast(`${t('toastSent')}: ${item.file.name}`);
     } catch (err) {
-      console.error(err);
-      item.status = 'error';
-      renderQueue(true);
-      if (!p2p.dataChannel || p2p.dataChannel.readyState !== 'open') break;
+      console.warn('[Queue]', err && err.message);
+      if (!p2p.isOpen() || (err && err.code === 'resume-mismatch')) {
+        // Bağlantı koptu: dosyayı kuyrukta bırak, bağlantı gelince kaldığı yerden devam et
+        item.status = 'queued';
+        item.interrupted = true;
+        renderQueue(true);
+        if (!p2p.isOpen()) break;
+      } else {
+        item.status = 'error';
+        renderQueue(true);
+      }
     }
     renderQueue(true);
   }
   queueRunning = false;
-  if (p2p && !sendQueue.some((q) => q.status === 'queued')) p2p.sendBatchDone();
+  const pending = sendQueue.some((q) => q.status === 'queued');
+  if (p2p && p2p.isOpen() && !pending) p2p.sendBatchDone();
+  if (!pending) keepScreenAwake(false);
   renderQueue(true);
 }
 
@@ -800,7 +933,7 @@ function renderQueue(force) {
     if (q.status === 'queued') {
       state.innerHTML = '';
       const label = document.createElement('span');
-      label.textContent = t('qQueued');
+      label.textContent = q.interrupted ? t('qResuming') : t('qQueued');
       const rm = document.createElement('button');
       rm.className = 'q-rm';
       rm.textContent = '✕';

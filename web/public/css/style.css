@@ -1134,3 +1134,17 @@ body.dark-mode .disconnect-btn:hover {
 .join-box .link-row { min-width: 0; }
 .join-input { min-width: 0; width: 100%; }
 #join-code-btn { flex: 0 0 auto; }
+
+/* Bağlantı koptu → yeniden bağlanılıyor */
+.reconnect-hint {
+  margin: -8px 0 18px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--pill-yellow-text);
+  background: var(--pill-yellow-bg);
+  border-radius: 12px;
+  padding: 10px 14px;
+  animation: odrop-pulse 1.6s ease-in-out infinite;
+}
+@keyframes odrop-pulse { 50% { opacity: 0.7; } }
