@@ -25,6 +25,8 @@ echo [3/5] Gereksiz medya kutuphanesi (PyAV) kaldiriliyor...
 echo [4/5] Uygulama derleniyor (PyInstaller)...
 if exist "dist\ODrop" rmdir /s /q "dist\ODrop"
 %PY% -m PyInstaller ODrop.spec --noconfirm --clean || goto :error
+echo       Tasinabilir tek dosya surum derleniyor...
+%PY% -m PyInstaller ODrop-Portable.spec --noconfirm || goto :error
 
 rem 5) Kurulum paketi (Inno Setup 6 kurulu ise)
 set ISCC=
@@ -45,6 +47,9 @@ rem   signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a d
 
 echo.
 echo Tamamlandi. Cikti: dist\
+echo   - ODrop-Setup-*.exe   : dagitmak icin (kurulum paketi)
+echo   - ODrop-Portable.exe  : kurulumsuz tek dosya
+echo   - ODrop\               : kurulum paketinin ham icerigi, tek basina kopyalama
 dir /b dist
 exit /b 0
 

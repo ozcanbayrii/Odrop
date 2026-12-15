@@ -27,8 +27,8 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        'unittest', 'pydoc', 'pydoc_data', 'test', 'lib2to3', 'idlelib',
-        'setuptools', 'pip', 'distutils', 'numpy', 'watchfiles',
+        'pydoc_data', 'lib2to3', 'idlelib',
+        'pip', 'numpy', 'watchfiles',
         'PIL.ImageQt', 'PIL.ImageShow', 'tkinter.test',
     ],
     noarchive=False,

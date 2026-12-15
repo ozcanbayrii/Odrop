@@ -154,14 +154,36 @@ const server = http.createServer((req, res) => {
 // --------------------------------------------------------------------------
 const wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
 
-const rooms = new Map();            // klasik QR odaları: roomId -> Map(clientId -> {ws, device})
+const rooms = new Map();            // klasik QR odaları: roomId -> Map(clientId -> {ws, device, resumeId, leaveTimer})
+// Mobil ağlarda sinyal bağlantısı (WebSocket) sık kopar. P2P aktarım bundan etkilenmesin diye
+// kopan cihaza bu süre boyunca yer tutulur; aynı cihaz geri gelirse karşı tarafa hiçbir şey söylenmez.
+const ROOM_REJOIN_GRACE_MS = 60 * 1000;
+
+function leaveRoomNow(roomId, id) {
+  const roomClients = rooms.get(roomId);
+  if (!roomClients) return;
+  const entry = roomClients.get(id);
+  if (entry && entry.leaveTimer) clearTimeout(entry.leaveTimer);
+  roomClients.delete(id);
+  for (const [, client] of roomClients) send(client.ws, { type: 'peer-left' });
+  if (roomClients.size === 0) rooms.delete(roomId);
+}
+
+function pairRoom(roomClients) {
+  const live = Array.from(roomClients.entries());
+  if (live.length !== 2) return;
+  const [first, second] = live;
+  const iceServers = getIceServers();
+  send(first[1].ws, { type: 'peer-joined', peerId: second[0], peerDevice: second[1].device, shouldInitiate: true, iceServers });
+  send(second[1].ws, { type: 'peer-joined', peerId: first[0], peerDevice: first[1].device, shouldInitiate: false, iceServers });
+}
 const receivers = new Map();        // sahibin çevrimiçi alıcıları: clientId -> {ws, device, kind}
 const pendingRequests = new Map();  // requestId -> {token, senderWs, senderName, files, timer}
 const sessions = new Map();         // sessionId -> {senderWs, receiverWs}
 const openRateLimit = new Map();    // ip -> {count, resetAt}
 
 function send(ws, obj) {
-  if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj));
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
 }
 
 function rateLimited(ip) {
@@ -232,7 +254,7 @@ setInterval(() => {
 
 wss.on('connection', (ws, req) => {
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-  const clientId = crypto.randomBytes(6).toString('hex');
+  let clientId = crypto.randomBytes(6).toString('hex');
   let currentRoom = null;
   let isOwner = false;
   let senderToken = null;          // gönderen olarak açtığı davet
@@ -256,13 +278,34 @@ wss.on('connection', (ws, req) => {
       // ------------------------------------------------------------------
       case 'join-room': {
         const reqRoom = cleanText(data.room, 16).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        const resumeId = cleanText(data.resumeId, 40).replace(/[^A-Za-z0-9_-]/g, '');
+        const device = cleanText(data.device, 30) || 'Bilinmeyen Cihaz';
 
-        // Eğer kullanıcı zaten bir odadaysa, eski odadan temizce ayrıl
+        // 1) Aynı cihaz kopup geri geldi mi? (sinyal bağlantısı yenilendi, P2P belki hâlâ açık)
+        if (reqRoom && resumeId && rooms.has(reqRoom)) {
+          const roomClients = rooms.get(reqRoom);
+          const found = Array.from(roomClients.entries()).find(([, c]) => c.resumeId === resumeId);
+          if (found) {
+            const [oldId, entry] = found;
+            if (entry.leaveTimer) { clearTimeout(entry.leaveTimer); entry.leaveTimer = null; }
+            const oldWs = entry.ws;
+            entry.ws = ws;
+            entry.device = device;
+            if (oldWs && oldWs !== ws) { try { oldWs.terminate(); } catch (e) {} }
+            if (currentRoom && currentRoom !== reqRoom) leaveRoomNow(currentRoom, clientId);
+            clientId = oldId;
+            currentRoom = reqRoom;
+            const others = Array.from(roomClients.entries()).filter(([id]) => id !== clientId);
+            send(ws, { type: 'room-joined', room: currentRoom, clientId, resumed: true, peerPresent: others.length > 0, peerDevice: others[0] ? others[0][1].device : '' });
+            // P2P bağlantısı kopmuşsa (sayfa yenilendi vb.) iki tarafı yeniden eşleştir
+            if (others.length && data.p2pAlive !== true) pairRoom(roomClients);
+            break;
+          }
+        }
+
+        // 2) Bilerek oda değiştirme: eski odadan hemen ayrıl
         if (currentRoom && rooms.has(currentRoom)) {
-          const oldClients = rooms.get(currentRoom);
-          oldClients.delete(clientId);
-          for (const [, client] of oldClients) send(client.ws, { type: 'peer-left' });
-          if (oldClients.size === 0) rooms.delete(currentRoom);
+          leaveRoomNow(currentRoom, clientId);
           currentRoom = null;
         }
 
@@ -277,15 +320,9 @@ wss.on('connection', (ws, req) => {
           return;
         }
 
-        roomClients.set(clientId, { ws, device: cleanText(data.device, 30) || 'Bilinmeyen Cihaz' });
+        roomClients.set(clientId, { ws, device, resumeId, leaveTimer: null });
         send(ws, { type: 'room-joined', room: currentRoom, clientId, isInitiator: roomClients.size === 1 });
-
-        if (roomClients.size === 2) {
-          const [first, second] = Array.from(roomClients.entries());
-          const iceServers = getIceServers();
-          send(first[1].ws, { type: 'peer-joined', peerId: second[0], peerDevice: second[1].device, shouldInitiate: true, iceServers });
-          send(second[1].ws, { type: 'peer-joined', peerId: first[0], peerDevice: first[1].device, shouldInitiate: false, iceServers });
-        }
+        if (roomClients.size === 2) pairRoom(roomClients);
         break;
       }
 
@@ -301,7 +338,7 @@ wss.on('connection', (ws, req) => {
         // Oda sinyali
         if (currentRoom && rooms.has(currentRoom)) {
           for (const [id, client] of rooms.get(currentRoom)) {
-            if (id !== clientId) send(client.ws, { type: 'signal', from: clientId, data: data.data });
+            if (id !== clientId && client.ws) send(client.ws, { type: 'signal', from: clientId, data: data.data });
           }
         }
         break;
@@ -482,12 +519,19 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
-    // Oda temizliği
+    // Oda: hemen çıkarma; cihaz kısa sürede geri gelebilir (mobil ağ). Yerine yenisi geçtiyse dokunma.
     if (currentRoom && rooms.has(currentRoom)) {
-      const roomClients = rooms.get(currentRoom);
-      roomClients.delete(clientId);
-      for (const [, client] of roomClients) send(client.ws, { type: 'peer-left' });
-      if (roomClients.size === 0) rooms.delete(currentRoom);
+      const roomId = currentRoom;
+      const id = clientId;
+      const entry = rooms.get(roomId).get(id);
+      if (entry && entry.ws === ws) {
+        entry.ws = null;
+        if (entry.resumeId) {
+          entry.leaveTimer = setTimeout(() => leaveRoomNow(roomId, id), ROOM_REJOIN_GRACE_MS);
+        } else {
+          leaveRoomNow(roomId, id);
+        }
+      }
     }
     // Alıcı temizliği
     if (isOwner) {
